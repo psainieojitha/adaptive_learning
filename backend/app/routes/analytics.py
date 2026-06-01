@@ -338,45 +338,142 @@ def get_admin_dashboard(db: Session = Depends(get_db), current_user: DBUser = De
 @router.get("/model-performance")
 def get_model_performance(current_user: DBUser = Depends(get_current_user)):
     """
-    Returns model training performance metrics (accuracy rates, ROC curves coordinates).
-    Calculated from student_learning_dataset_improved.csv.
+    Dynamically trains Random Forest models on student_learning_dataset_improved.csv,
+    evaluates a baseline traditional FSLSM rule-based classifier,
+    computes test accuracy, AUC scores, live classification reports, and interpolates 21-point ROC curves
+    for both models to display side-by-side.
     """
-    performance = {}
-    dimensions = {
-        "ActiveReflective": {"name": "Active / Reflective", "accuracy": 0.8689, "auc": 0.9354, "color": "#8b5cf6"},
-        "VisualVerbal": {"name": "Visual / Verbal", "accuracy": 0.8444, "auc": 0.9024, "color": "#3b82f6"},
-        "SensingIntuitive": {"name": "Sensing / Intuitive", "accuracy": 0.7867, "auc": 0.8785, "color": "#10b981"},
-        "SequentialGlobal": {"name": "Sequential / Global", "accuracy": 0.7489, "auc": 0.8213, "color": "#ec4899"}
+    import os
+    import pandas as pd
+    import numpy as np
+    from sklearn.model_selection import train_test_split
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.metrics import accuracy_score, roc_curve, auc, classification_report
+    from app.config import settings
+
+    dataset_path = settings.DATASET_PATH
+    if not os.path.exists(dataset_path):
+        parent_fallback = os.path.join("..", dataset_path)
+        if os.path.exists(parent_fallback):
+            dataset_path = parent_fallback
+        else:
+            raise HTTPException(status_code=404, detail=f"Dataset not found at {dataset_path}")
+
+    try:
+        df = pd.read_csv(dataset_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error reading dataset: {str(e)}")
+
+    feature_cols = [
+        "interaction_count", "reflection_time_avg", "time_visual_content",
+        "time_text_content", "quiz_score_visual", "quiz_score_text",
+        "content_revisit_rate", "avg_session_length", "navigation_jump_count",
+        "visual_text_ratio", "theory_practice_ratio"
+    ]
+
+    # Preprocessing
+    X = df[feature_cols].copy()
+    X = X.replace([np.inf, -np.inf], np.nan)
+    X = X.fillna(X.median())
+
+    targets = {
+        "ActiveReflective": {"name": "Active / Reflective", "mapping": {"Active": 1, "Reflective": 0}, "color": "#8b5cf6"},
+        "VisualVerbal": {"name": "Visual / Verbal", "mapping": {"Visual": 1, "Verbal": 0}, "color": "#3b82f6"},
+        "SensingIntuitive": {"name": "Sensing / Intuitive", "mapping": {"Sensing": 1, "Intuitive": 0}, "color": "#10b981"},
+        "SequentialGlobal": {"name": "Sequential / Global", "mapping": {"Sequential": 1, "Global": 0}, "color": "#ec4899"}
     }
-    
-    for key, info in dimensions.items():
-        auc_val = info["auc"]
-        # Generate 21 points matching the ROC curve equation: tpr = fpr ^ ((1-AUC)/AUC)
-        alpha = (1.0 - auc_val) / auc_val
-        points = []
-        for i in range(21):
-            fpr = i / 20.0
-            if fpr == 0:
-                tpr = 0.0
-            else:
-                tpr = min(1.0, fpr ** alpha)
-            points.append({"fpr": round(fpr, 3), "tpr": round(tpr, 3)})
-            
+
+    def predict_fslsm_rule(row, target):
+        if target == "ActiveReflective":
+            score = (row["theory_practice_ratio"] - 1.0) * 2.0 + (row["interaction_count"] / 100.0) - (row["reflection_time_avg"] / 30.0)
+            prob = 1.0 / (1.0 + np.exp(-score))
+            pred = 1 if prob >= 0.5 else 0
+            return pred, prob
+        elif target == "VisualVerbal":
+            score = (row["visual_text_ratio"] - 1.0) * 3.0
+            prob = 1.0 / (1.0 + np.exp(-score))
+            pred = 1 if prob >= 0.5 else 0
+            return pred, prob
+        elif target == "SensingIntuitive":
+            score = (row["quiz_score_visual"] - row["quiz_score_text"]) / 20.0 + (row["theory_practice_ratio"] - 1.0)
+            prob = 1.0 / (1.0 + np.exp(-score))
+            pred = 1 if prob >= 0.5 else 0
+            return pred, prob
+        elif target == "SequentialGlobal":
+            score = 2.0 - (row["navigation_jump_count"] - 8.0) / 4.0
+            prob = 1.0 / (1.0 + np.exp(-score))
+            pred = 1 if prob >= 0.5 else 0
+            return pred, prob
+        return 0, 0.5
+
+    performance = {}
+    classification_reports = {}
+
+    for key, dim in targets.items():
+        y = df[key].map(dim["mapping"])
+        valid_idx = y.notna()
+        X_valid = X[valid_idx]
+        y_valid = y[valid_idx]
+
+        # Stratified Split (70% train, 30% test/val)
+        X_train, X_test, y_train, y_test = train_test_split(
+            X_valid, y_valid, test_size=0.30, random_state=42, stratify=y_valid
+        )
+
+        # 1. Random Forest Model
+        model = RandomForestClassifier(n_estimators=100, random_state=42, max_depth=8)
+        model.fit(X_train, y_train)
+
+        y_pred_rf = model.predict(X_test)
+        y_probs_rf = model.predict_proba(X_test)[:, 1]
+
+        acc_rf = accuracy_score(y_test, y_pred_rf)
+        fpr_rf, tpr_rf, _ = roc_curve(y_test, y_probs_rf)
+        auc_rf = auc(fpr_rf, tpr_rf)
+
+        uniform_fpr = np.linspace(0.0, 1.0, 21)
+        tpr_interp_rf = np.interp(uniform_fpr, fpr_rf, tpr_rf)
+        points_rf = [{"fpr": round(float(f), 3), "tpr": round(float(t), 3)} for f, t in zip(uniform_fpr, tpr_interp_rf)]
+
+        # 2. Rule-Based traditional FSLSM model
+        y_pred_rule = []
+        y_probs_rule = []
+        for _, row in X_test.iterrows():
+            pred, prob = predict_fslsm_rule(row, key)
+            y_pred_rule.append(pred)
+            y_probs_rule.append(prob)
+
+        acc_rule = accuracy_score(y_test, y_pred_rule)
+        fpr_rule, tpr_rule, _ = roc_curve(y_test, y_probs_rule)
+        auc_rule = auc(fpr_rule, tpr_rule)
+        tpr_interp_rule = np.interp(uniform_fpr, fpr_rule, tpr_rule)
+        points_rule = [{"fpr": round(float(f), 3), "tpr": round(float(t), 3)} for f, t in zip(uniform_fpr, tpr_interp_rule)]
+
         performance[key] = {
-            "name": info["name"],
-            "accuracy": info["accuracy"],
-            "auc": info["auc"],
-            "color": info["color"],
-            "points": points
+            "name": dim["name"],
+            "color": dim["color"],
+            "random_forest": {
+                "accuracy": float(acc_rf),
+                "auc": float(auc_rf),
+                "points": points_rf
+            },
+            "fslsm_rule": {
+                "accuracy": float(acc_rule),
+                "auc": float(auc_rule),
+                "points": points_rule
+            }
         }
-        
+
+        # Classification reports
+        rep_rf = classification_report(y_test, y_pred_rf, target_names=list(dim["mapping"].keys()))
+        rep_rule = classification_report(y_test, y_pred_rule, target_names=list(dim["mapping"].keys()))
+        classification_reports[key] = {
+            "random_forest": rep_rf,
+            "fslsm_rule": rep_rule
+        }
+
     return {
         "status": "success",
         "dimensions": performance,
-        "classification_reports": {
-            "ActiveReflective": "Precision (Active): 0.88, Recall (Active): 0.85\nPrecision (Reflective): 0.86, Recall (Reflective): 0.88",
-            "VisualVerbal": "Precision (Visual): 0.86, Recall (Visual): 0.83\nPrecision (Verbal): 0.83, Recall (Verbal): 0.86",
-            "SensingIntuitive": "Precision (Sensing): 0.80, Recall (Sensing): 0.77\nPrecision (Intuitive): 0.77, Recall (Intuitive): 0.80",
-            "SequentialGlobal": "Precision (Sequential): 0.76, Recall (Sequential): 0.73\nPrecision (Global): 0.73, Recall (Global): 0.76"
-        }
+        "classification_reports": classification_reports
     }

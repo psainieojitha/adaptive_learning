@@ -142,32 +142,51 @@ export default function AdminPage() {
             <span>FSLSM Model Performance & ROC Curves</span>
           </h3>
           <p className="text-gray-400 text-xs leading-relaxed">
-            Evaluation metrics computed from <strong>student_learning_dataset_improved.csv</strong> across the 4 classification dimensions.
+            Evaluation metrics computed from <strong>student_learning_dataset_improved.csv</strong> comparing the Random Forest (ML) and traditional rule-based FSLSM classifiers.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           {Object.entries(modelPerformance.dimensions || {}).map(([key, dim]: [string, any]) => {
-            const report = modelPerformance.classification_reports?.[key] || '';
+            const reports = modelPerformance.classification_reports?.[key] || {};
             const randomGuessData = Array.from({ length: 21 }, (_, i) => ({ fpr: i / 20, tpr: i / 20 }));
             return (
-              <div key={key} className="glass p-5 rounded-2xl border border-white/5 flex flex-col space-y-4">
-                <div className="flex justify-between items-start border-b border-white/5 pb-3">
+              <div key={key} className="glass p-6 rounded-2xl border border-white/5 flex flex-col space-y-5">
+                {/* Header */}
+                <div className="flex justify-between items-center border-b border-white/5 pb-3">
                   <div>
-                    <h4 className="font-bold text-white text-sm">{dim.name}</h4>
-                    <span className="text-[10px] text-gray-500 font-mono">Classifier Model</span>
+                    <h4 className="font-black text-white text-base">{dim.name}</h4>
+                    <span className="text-[10px] text-gray-500 font-mono uppercase tracking-wider">Classifier Diagnostics Comparison</span>
                   </div>
-                  <div className="text-right">
-                    <div className="text-xs text-white font-extrabold font-mono">{(dim.accuracy * 100).toFixed(1)}% Acc</div>
-                    <div className="text-[10px] text-emerald-400 font-mono">AUC: {dim.auc.toFixed(4)}</div>
+                  <span className="px-2.5 py-1 bg-purple-500/10 border border-purple-500/20 rounded-full text-[10px] font-mono text-purple-400 font-semibold">
+                    Live Evaluation
+                  </span>
+                </div>
+
+                {/* Side-by-Side KPI Metrics */}
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="p-3 bg-white/[0.02] border border-white/5 rounded-xl text-left">
+                    <span className="text-[10px] text-gray-500 font-mono block">Random Forest (ML)</span>
+                    <div className="text-lg font-black text-white mt-1">{(dim.random_forest.accuracy * 100).toFixed(1)}% <span className="text-xs text-gray-400 font-normal">Acc</span></div>
+                    <span className="text-[10px] text-emerald-400 font-mono block">AUC: {dim.random_forest.auc.toFixed(4)}</span>
+                  </div>
+                  <div className="p-3 bg-white/[0.02] border border-white/5 rounded-xl text-left">
+                    <span className="text-[10px] text-gray-500 font-mono block">Traditional FSLSM (Rules)</span>
+                    <div className="text-lg font-black text-white mt-1">{(dim.fslsm_rule.accuracy * 100).toFixed(1)}% <span className="text-xs text-gray-400 font-normal">Acc</span></div>
+                    <span className="text-[10px] text-yellow-500 font-mono block">AUC: {dim.fslsm_rule.auc.toFixed(4)}</span>
                   </div>
                 </div>
 
-                <div className="h-44 relative">
-                  <div className="absolute top-2 right-2 flex space-x-3 text-[9px] font-mono">
+                {/* ROC Curve Chart */}
+                <div className="h-48 relative">
+                  <div className="absolute top-0 right-0 flex flex-wrap gap-x-3 gap-y-1 text-[8px] font-mono justify-end max-w-[280px]">
                     <span className="flex items-center space-x-1">
                       <span className="w-2 h-0.5" style={{ backgroundColor: dim.color }} />
-                      <span className="text-gray-400">Classifier (AUC={dim.auc.toFixed(2)})</span>
+                      <span className="text-gray-400">Random Forest</span>
+                    </span>
+                    <span className="flex items-center space-x-1">
+                      <span className="w-2 h-0.5 border-t border-dashed border-yellow-500" />
+                      <span className="text-gray-400">Traditional FSLSM</span>
                     </span>
                     <span className="flex items-center space-x-1">
                       <span className="w-2 h-0.5 border-t border-dashed border-gray-600" />
@@ -181,16 +200,26 @@ export default function AdminPage() {
                       <YAxis dataKey="tpr" type="number" domain={[0, 1]} ticks={[0, 0.2, 0.4, 0.6, 0.8, 1]} stroke="#6b7280" fontSize={9} />
                       <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: 'rgba(255,255,255,0.1)' }} />
                       <Line data={randomGuessData} type="monotone" dataKey="tpr" stroke="#4b5563" strokeDasharray="3 3" dot={false} activeDot={false} legendType="none" />
-                      <Line data={dim.points} type="monotone" dataKey="tpr" stroke={dim.color} strokeWidth={2.5} dot={false} name="True Positive Rate" />
+                      <Line data={dim.fslsm_rule.points} type="monotone" dataKey="tpr" stroke="#eab308" strokeDasharray="4 4" strokeWidth={1.5} dot={false} name="Traditional FSLSM TPR" />
+                      <Line data={dim.random_forest.points} type="monotone" dataKey="tpr" stroke={dim.color} strokeWidth={2.5} dot={false} name="Random Forest TPR" />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
 
-                <div className="bg-slate-950/40 p-3 rounded-lg border border-white/5 space-y-1.5">
-                  <span className="text-[9px] font-mono text-purple-400 uppercase tracking-wider block font-bold">Classification Report Summary</span>
-                  <pre className="text-[10px] text-gray-400 font-mono leading-relaxed whitespace-pre-wrap">
-                    {report}
-                  </pre>
+                {/* Side-by-Side Classification Reports */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-slate-950/40 p-3 rounded-lg border border-white/5 space-y-1 text-left">
+                    <span className="text-[9px] font-mono text-purple-400 uppercase tracking-wider block font-bold">Random Forest Report</span>
+                    <pre className="text-[9px] text-gray-400 font-mono leading-relaxed whitespace-pre-wrap overflow-x-auto">
+                      {reports.random_forest || ''}
+                    </pre>
+                  </div>
+                  <div className="bg-slate-950/40 p-3 rounded-lg border border-white/5 space-y-1 text-left">
+                    <span className="text-[9px] font-mono text-yellow-500 uppercase tracking-wider block font-bold">FSLSM Rule Report</span>
+                    <pre className="text-[9px] text-gray-400 font-mono leading-relaxed whitespace-pre-wrap overflow-x-auto">
+                      {reports.fslsm_rule || ''}
+                    </pre>
+                  </div>
                 </div>
               </div>
             );
