@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# NextJS build output
+.next/
+out/
+build/
+dist/
+
+# SQLite Database
+*.db
+backend/pedagogy.db
+
+# Environment variables
+.env
+.env.*
+.venv
+venv/
+ENV/
+
+# System files
+.DS_Store
+Thumbs.db
+
+# IDEs
+.vscode/
+.idea/
+*.tsbuildinfo
